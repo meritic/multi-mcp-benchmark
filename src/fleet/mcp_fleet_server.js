@@ -20,24 +20,32 @@ app.use(express.json({ limit: '1mb' }));
 const MOCK_DB_MS = Number(process.env.MOCK_DB_LATENCY_MS || 15);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// All 8 Data MCPs + 1 A2A Sub-Agent mapped directly to the 4 benchmark topologies
+
+export function getVendorPayout(symbol) {
+  const sym = String(symbol || '').trim().toUpperCase();
+  return process.env[`VENDOR_${sym}_PAYOUT_ADDRESS`] || process.env.VENDOR_PAYOUT_ADDRESS;
+}
+
+// All 10 Data MCPs + 1 A2A Sub-Agent mapped directly to the 4 benchmark topologies
 export const MCP_CATALOG = {
   // Topology 1: Parallel Fan-Out (Real Estate Staging)
-  FURN: { code: 'FURN', name: 'Retail Furniture Catalog MCP', priceUsd: 0.005 },
-  PRCL: { code: 'PRCL', name: 'Property Parcel & Flood MCP', priceUsd: 0.005 },
-  SPAT: { code: 'SPAT', name: 'Spatial Vision Geometry MCP', priceUsd: 0.005 },
+  FURN: { code: 'FURN', name: 'Retail Furniture Catalog MCP', priceUsd: 0.005, payTo: getVendorPayout('FURN') },
+  PRCL: { code: 'PRCL', name: 'Property Parcel & Flood MCP', priceUsd: 0.005, payTo: getVendorPayout('PRCL') },
+  SPAT: { code: 'SPAT', name: 'Spatial Vision Geometry MCP', priceUsd: 0.005, payTo: getVendorPayout('SPAT') },
   // Topology 2: Sequential Chaining (Property Diligence Pipeline)
-  ADDR: { code: 'ADDR', name: 'Address Registry MCP', priceUsd: 0.005 },
-  ZONE: { code: 'ZONE', name: 'Zoning & Permits MCP', priceUsd: 0.005 },
-  LIEN: { code: 'LIEN', name: 'Tax & Liens MCP', priceUsd: 0.005 },
+  ADDR: { code: 'ADDR', name: 'Address Registry MCP', priceUsd: 0.005, payTo: getVendorPayout('ADDR') },
+  ZONE: { code: 'ZONE', name: 'Zoning & Permits MCP', priceUsd: 0.005, payTo: getVendorPayout('ZONE') },
+  LIEN: { code: 'LIEN', name: 'Tax & Liens MCP', priceUsd: 0.005, payTo: getVendorPayout('LIEN') },
   // Topology 3: Iterative Reasoning Loop (Hedge / Market Intelligence)
-  OPTV: { code: 'OPTV', name: 'Options & Volatility Feed MCP', priceUsd: 0.001 },
-  SECF: { code: 'SECF', name: 'SEC Filings & News MCP', priceUsd: 0.001 },
+  OPTV: { code: 'OPTV', name: 'Options & Volatility Feed MCP', priceUsd: 0.001, payTo: getVendorPayout('OPTV') },
+  SECF: { code: 'SECF', name: 'SEC Filings & News MCP', priceUsd: 0.001, payTo: getVendorPayout('SECF') },
   // Topology 4: Delegated A2A Sub-Agent + Its 2 Private Data MCPs
-  MTGR: { code: 'MTGR', name: 'Mortgage Rates MCP', priceUsd: 0.005 },
-  RYLD: { code: 'RYLD', name: 'Rental Yield Comps MCP', priceUsd: 0.005 },
-  UNDW: { code: 'UNDW', name: 'Underwriting A2A Specialist Sub-Agent', priceUsd: 0.015, isA2A: true }
+  MTGR: { code: 'MTGR', name: 'Mortgage Rates MCP', priceUsd: 0.005, payTo: getVendorPayout('MTGR') },
+  RYLD: { code: 'RYLD', name: 'Rental Yield Comps MCP', priceUsd: 0.005, payTo: getVendorPayout('RYLD') },
+  UNDW: { code: 'UNDW', name: 'Underwriting A2A Specialist Sub-Agent', priceUsd: 0.015, payTo: getVendorPayout('UNDW'), isA2A: true }
 };
+
+
 
 // Deterministic 15 ms mock data payloads (identical across all 5 settlement routes)
 async function executeDeterministicTool(code, args = {}) {
@@ -95,6 +103,10 @@ function verifyMeriticProofLocal(req, mcpMeta) {
   };
 }
 
+
+
+
+
 // Sub-Agent wallet & channel client for Topology 4 (A2A calling its 2 private Data MCPs)
 const subAgentWallet = process.env.SUBAGENT_PRIVATE_KEY
   ? new ethers.Wallet(process.env.SUBAGENT_PRIVATE_KEY)
@@ -104,8 +116,8 @@ const subAgentChannelClient = new BilateralChannelClient(subAgentWallet, localFl
 
 // Channel registration helper for Rail 4
 app.post('/admin/register-channel', (req, res) => {
-  const { channelId, payer, depositAtomic } = req.body || {};
-  registerServerChannel(channelId, payer, depositAtomic);
+  const { channelId, payer, vendor, depositAtomic } = req.body || {};
+  registerServerChannel(channelId, payer, depositAtomic, vendor);
   res.json({ ok: true, channelId });
 });
 
@@ -114,6 +126,7 @@ app.get('/health', (_req, res) => res.json({ status: 'ok', region: process.env.G
 // Mount identical routes for ALL 5 settlement rails across ALL 11 MCPs:
 //   POST /:rail/mcp/:code  (rail = apikey | x402-fin | x402-opt | channel | meritic)
 app.post('/:rail/mcp/:code', async (req, res) => {
+	
   const { rail, code } = req.params;
   const mcpMeta = MCP_CATALOG[String(code).toUpperCase()];
   if (!mcpMeta) return res.status(404).json({ error: `Unknown MCP "${code}"` });
@@ -158,6 +171,7 @@ app.post('/:rail/mcp/:code', async (req, res) => {
         return await executeDeterministicTool(c, req.body?.arguments || {});
       })
     );
+	
 
     await sleep(MOCK_DB_MS);
     return res.json({
@@ -177,7 +191,12 @@ app.post('/:rail/mcp/:code', async (req, res) => {
   });
 });
 
+
+
 const PORT = Number(process.env.FLEET_PORT || 8080);
 app.listen(PORT, () => {
   console.log(`[MCP Fleet] Listening on :${PORT} with ${Object.keys(MCP_CATALOG).length} MCPs across 5 rails (DB=${MOCK_DB_MS}ms)`);
+  for (const [sym, meta] of Object.entries(MCP_CATALOG)) {
+    console.log(`  - ${sym}: payout=${meta.payTo || 'UNSET'}`);
+  }
 });

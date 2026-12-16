@@ -36,3 +36,5 @@ for (const sym of VENDOR_SYMBOLS) {
 
 console.log(`\n# Optional fallback if a specific symbol address is unset`);
 console.log(`VENDOR_PAYOUT_ADDRESS=${defaultFallback}\n`);
+
+git 

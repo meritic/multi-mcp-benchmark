@@ -83,4 +83,4 @@ main().catch((err) => {
   console.error('\nDeployment failed:', err.message || err);
   process.exit(1);
 });
-EOF
+

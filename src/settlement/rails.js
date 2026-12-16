@@ -36,6 +36,15 @@ const CHANNEL_VOUCHER_TYPES = {
   ]
 };
 
+
+
+export function getVendorPayout(symbol) {
+  const sym = String(symbol || '').trim().toUpperCase();
+  return process.env[`VENDOR_${sym}_PAYOUT_ADDRESS`];
+}
+
+
+
 let _provider = null;
 export function getProvider() {
   if (_provider) return _provider;
@@ -119,6 +128,7 @@ export async function verifyApiKeyServer(req) {
  * Shared x402 PaymentRequirements challenge generator (Rails 2 & 3)
  */
 function buildX402Challenge(req, mcpMeta) {
+  const payTo = mcpMeta.payTo || getVendorPayout(mcpMeta.code);
   return {
     x402Version: 1,
     accepts: [
@@ -129,7 +139,7 @@ function buildX402Challenge(req, mcpMeta) {
         resource: `${req.protocol}://${req.get('host')}${req.originalUrl}`,
         description: `${mcpMeta.name} (${mcpMeta.code}) lookup`,
         mimeType: 'application/json',
-        payTo: process.env.VENDOR_PAYOUT_ADDRESS,
+        payTo,
         maxTimeoutSeconds: 60,
         asset: process.env.USDC_ADDRESS,
         extra: {
@@ -160,6 +170,7 @@ export async function verifyX402DirectServer(req, mcpMeta) {
 
   const { authorization, signature } = decoded?.payload || {};
   const required = usdToUsdcAtomic(mcpMeta.priceUsd);
+  const expectedPayTo = (mcpMeta.payTo || getVendorPayout(mcpMeta.code)).toLowerCase();
 
   const recovered = ethers.verifyTypedData(
     usdcDomain(),
@@ -177,7 +188,7 @@ export async function verifyX402DirectServer(req, mcpMeta) {
 
   if (
     recovered.toLowerCase() !== authorization.from.toLowerCase() ||
-    authorization.to.toLowerCase() !== process.env.VENDOR_PAYOUT_ADDRESS.toLowerCase() ||
+    authorization.to.toLowerCase() !== expectedPayTo ||
     BigInt(authorization.value) < required
   ) {
     return { ok: false, status: 402, body: { error: 'Invalid EIP-3009 authorization' } };
@@ -288,6 +299,8 @@ export async function verifyX402OptimisticServer(req, mcpMeta) {
 export async function verifyChannelVoucherServer(req, mcpMeta) {
   const t0 = performance.now();
   const raw = req.headers['x-channel-voucher'];
+  const expectedVendor = mcpMeta.payTo || getVendorPayout(mcpMeta.code);
+  
   if (!raw) {
     return {
       ok: false,
@@ -295,7 +308,7 @@ export async function verifyChannelVoucherServer(req, mcpMeta) {
       body: {
         error: 'Channel voucher required',
         channelContract: process.env.BILATERAL_CHANNEL_ADDRESS,
-        vendor: process.env.VENDOR_PAYOUT_ADDRESS,
+        vendor: expectedVendor,
         priceAtomic: usdToUsdcAtomic(mcpMeta.priceUsd).toString()
       }
     };
@@ -459,6 +472,7 @@ export class BilateralChannelClient {
   async openChannelOnChain(mcpCode, depositUsd = 1.0) {
     const t0 = performance.now();
     const depositAtomic = usdToUsdcAtomic(depositUsd);
+	const vendorAddress = getVendorPayout(mcpCode);
     const usdc = new ethers.Contract(process.env.USDC_ADDRESS, USDC_ABI, this.wallet);
     const channelContract = new ethers.Contract(
       process.env.BILATERAL_CHANNEL_ADDRESS,
@@ -469,11 +483,7 @@ export class BilateralChannelClient {
     const approveTx = await usdc.approve(process.env.BILATERAL_CHANNEL_ADDRESS, depositAtomic);
     await approveTx.wait(1);
 
-    const openTx = await channelContract.openChannel(
-      process.env.VENDOR_PAYOUT_ADDRESS,
-      depositAtomic,
-      86400
-    );
+    const openTx = await channelContract.openChannel(vendorAddress, depositAtomic, 86400);
     const receipt = await openTx.wait(1);
 
     const iface = new ethers.Interface(CHANNEL_ABI);

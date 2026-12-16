@@ -31,6 +31,11 @@ const PRICES = {
 };
 
 
+function getVendorPayout(symbol) {
+  const sym = String(symbol || '').trim().toUpperCase();
+  return process.env[`VENDOR_${sym}_PAYOUT_ADDRESS`];
+}
+
 /**
  * Helper: Calls Meritic's Edge Balance Gate (in GCP us-central1) to get signed X-Meritic-Proofs.
  */
@@ -58,6 +63,8 @@ async function meriticEdgeClear(splits, totalUsd, delegationToken = null) {
   return { status: res.statusCode, data, edgeCallMs: performance.now() - t0 };
 }
 
+
+
 async function meriticOpenSession(maxBudgetUsd, maxCalls = 10, allowedProviders = []) {
   const t0 = performance.now();
   const res = await request(
@@ -80,6 +87,10 @@ async function meriticOpenSession(maxBudgetUsd, maxCalls = 10, allowedProviders 
   const data = await res.body.json();
   return { status: res.statusCode, data, sessionOpenMs: performance.now() - t0 };
 }
+
+
+
+
 
 async function callMcpWithMeriticProof(url, toolName, args, proofToken) {
   const t0 = performance.now();
@@ -151,15 +162,16 @@ export async function runParallelFanOut(rail, ctx, fanOutCount = 3) {
   if (rail === 'meritic') {
     const splits = codes.map((c) => ({
       providerId: c,
-      recipient: process.env.VENDOR_PAYOUT_ADDRESS,
+      recipient: getVendorPayout(c), 
       amountUsd: PRICES[c],
       role: 'data_provider'
     }));
 	
     const totalUsd = Number(codes.reduce((s, c) => s + PRICES[c], 0).toFixed(6));
     const cleared = await meriticEdgeClear(splits, totalUsd);
-	
+
     edgePreClearMs = cleared.edgeCallMs;
+	
     if (cleared.status !== 200) {
       return { ok: false, error: cleared.data, totalMs: performance.now() - t0 };
     }
@@ -203,7 +215,7 @@ export async function runSequentialChain(rail, ctx) {
     const codes = ['ADDR', 'ZONE', 'LIEN'];
     const splits = codes.map((c) => ({
       providerId: c,
-      recipient: process.env.VENDOR_PAYOUT_ADDRESS,
+      recipient: getVendorPayout(c),
       amountUsd: PRICES[c],
       role: 'data_provider'
     }));
@@ -270,7 +282,7 @@ export async function runIterativeLoop(rail, ctx, maxSteps = 10) {
     // In a dynamic loop, the orchestrator does not know total steps upfront -> clears per step via session token
     if (rail === 'meritic') {
       const cleared = await meriticEdgeClear(
-        [{ providerId: code, recipient: process.env.VENDOR_PAYOUT_ADDRESS, amountUsd: PRICES[code], role: 'data_provider' }],
+        [{ providerId: code, recipient: getVendorPayout(code), amountUsd: PRICES[code], role: 'data_provider' }],
         PRICES[code],
         sessionToken
       );
@@ -326,7 +338,7 @@ export async function runHardCapTest(rail, ctx) {
     const code = step % 2 === 1 ? 'OPTV' : 'SECF';
     if (rail === 'meritic') {
       const cleared = await meriticEdgeClear(
-        [{ providerId: code, recipient: process.env.VENDOR_PAYOUT_ADDRESS, amountUsd: stepPriceUsd, role: 'data_provider' }],
+        [{ providerId: code, recipient: getVendorPayout(code), amountUsd: stepPriceUsd, role: 'data_provider' }],
         stepPriceUsd,
         sessionToken
       );
@@ -379,9 +391,9 @@ export async function runDelegatedA2A(rail, ctx) {
 
   if (rail === 'meritic') {
     const splits = [
-      { providerId: 'UNDW', recipient: process.env.VENDOR_PAYOUT_ADDRESS, amountUsd: 0.005, role: 'sub_agent' },
-      { providerId: 'MTGR', recipient: process.env.VENDOR_PAYOUT_ADDRESS, amountUsd: 0.005, role: 'data_provider' },
-      { providerId: 'RYLD', recipient: process.env.VENDOR_PAYOUT_ADDRESS, amountUsd: 0.005, role: 'data_provider' }
+      { providerId: 'UNDW', recipient: getVendorPayout('UNDW'), amountUsd: 0.005, role: 'sub_agent' },
+      { providerId: 'MTGR', recipient: getVendorPayout('MTGR'), amountUsd: 0.005, role: 'data_provider' },
+      { providerId: 'RYLD', recipient: getVendorPayout('RYLD'), amountUsd: 0.005, role: 'data_provider' }
     ];
     const cleared = await meriticEdgeClear(splits, 0.015);
     edgePreClearMs = cleared.edgeCallMs;
