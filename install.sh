@@ -51,3 +51,8 @@ sudo chmod -R g+rwX /home/benchmark/multi-mcp-benchmark
 
 echo "=== Installation Complete! ==="
 echo "Node: $(node -v) | npm: $(npm -v) | PM2: $(pm2 -v) | Forge: $(forge --version)"
+
+
+
+
+
