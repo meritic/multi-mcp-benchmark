@@ -1,0 +1,33 @@
+# Environment variables & secrets (CRITICAL: prevents leaking private keys & API keys)
+.env
+.env.*
+!.env.example
+
+# Node.js dependencies & caches
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.npm
+.eslintcache
+
+# Benchmark outputs (raw JSONL telemetry generated during runs)
+results/
+*.jsonl
+
+# Solidity / Smart Contract build artifacts (if compiling locally with Hardhat/Foundry)
+artifacts/
+cache/
+out/
+typechain-types/
+broadcast/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+

@@ -1,0 +1,20 @@
+{
+  "name": "multi-mcp-benchmark",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Empirical Multi-MCP clearing latency, micro-pricing, and float benchmark across 4 topologies and 5 settlement architectures on Base.",
+  "scripts": {
+    "fleet": "node src/fleet/mcp_fleet_server.js",
+    "bench:dry": "node src/runner/benchmark_runner.js --runs 5 --warmup 2 --window dryrun",
+    "bench:open": "node src/runner/benchmark_runner.js --runs 100 --warmup 10 --window us_open",
+    "bench:midday": "node src/runner/benchmark_runner.js --runs 100 --warmup 10 --window us_midday",
+    "bench:overnight": "node src/runner/benchmark_runner.js --runs 100 --warmup 10 --window overnight_utc",
+    "analyze": "node src/analysis/analyze_results.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "ethers": "^6.13.4",
+    "express": "^4.21.1",
+    "undici": "^6.21.0"
+  }
+}
