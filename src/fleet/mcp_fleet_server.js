@@ -23,7 +23,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function getVendorPayout(symbol) {
   const sym = String(symbol || '').trim().toUpperCase();
-  return process.env[`VENDOR_${sym}_PAYOUT_ADDRESS`] || process.env.VENDOR_PAYOUT_ADDRESS;
+  if (process.env[`VENDOR_${sym}_PAYOUT_ADDRESS`]) {
+    return process.env[`VENDOR_${sym}_PAYOUT_ADDRESS`];
+  }
+  if (sym === 'CAP_TEST') {
+    return process.env.VENDOR_OPTV_PAYOUT_ADDRESS;
+  }
+  if (sym.startsWith('COLD_')) {
+    const idx = Number(sym.split('_')[1] || 0) % VENDOR_CODES.length;
+    return process.env[`VENDOR_${VENDOR_CODES[idx]}_PAYOUT_ADDRESS`];
+  }
+  return undefined;
 }
 
 // All 10 Data MCPs + 1 A2A Sub-Agent mapped directly to the 4 benchmark topologies
