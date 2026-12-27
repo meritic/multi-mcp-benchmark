@@ -464,118 +464,189 @@ export async function callMcpWithX402(url, toolName, args, signerWallet) {
  * Rail 4 Client: Opens on-chain USDC lock (cold start) & streams signed EIP-712 vouchers (warm)
  */
 export class BilateralChannelClient {
-	
   constructor(signerWallet, fleetBaseUrl) {
-    this.wallet = signerWallet.connect(getProvider());
+    this.wallet = new ethers.NonceManager(signerWallet.connect(getProvider()));
     this.fleetBaseUrl = fleetBaseUrl.replace(/\/+$/, '');
-    this.openChannels = new Map(); // mcpCode -> { channelId, cumulative, nonce, deposit }
+    this.openChannels = new Map();
+    this._txChain = Promise.resolve();
+    this._approvedMax = false;
   }
 
-  async openChannelOnChain(mcpCode, depositUsd = 1.0) {
-    const t0 = performance.now();
-    const depositAtomic = usdToUsdcAtomic(depositUsd);
-	const vendorAddress = getVendorPayout(mcpCode);
-    const usdc = new ethers.Contract(process.env.USDC_ADDRESS, USDC_ABI, this.wallet);
-    const channelContract = new ethers.Contract(process.env.BILATERAL_CHANNEL_ADDRESS, CHANNEL_ABI, this.wallet);
+  _enqueueTx(fn) {
+    const next = this._txChain.then(fn, fn);
+    this._txChain = next.catch(() => {});
+    return next;
+  }
 
-    const approveTx = await usdc.approve(process.env.BILATERAL_CHANNEL_ADDRESS, depositAtomic);
-    await approveTx.wait(1);
-
-    const openTx = await channelContract.openChannel(vendorAddress, depositAtomic, 86400);
-    const receipt = await openTx.wait(1);
-
-    const iface = new ethers.Interface(CHANNEL_ABI);
-    let channelId = null;
-	
-    for (const log of receipt.logs) {
-      try {
-        const parsed = iface.parseLog(log);
-        if (parsed?.name === 'ChannelOpened') {
-          channelId = parsed.args.channelId;
-          break;
-        }
-      } catch {}
+  async openChannelOnChain(payeeAddress, depositUnits = 1_000_000n, durationSec = 86400n) {
+    const payee = ethers.getAddress(payeeAddress);
+    if (this.openChannels.has(payee)) {
+      return this.openChannels.get(payee);
     }
 
-    // Register channel with the remote Fleet server so it can verify vouchers locally
-    await request(`${this.fleetBaseUrl}/admin/register-channel`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
+    return this._enqueueTx(async () => {
+      if (this.openChannels.has(payee)) {
+        return this.openChannels.get(payee);
+      }
+
+      const channelAddr = process.env.BILATERAL_CHANNEL_CONTRACT_ADDRESS;
+      const usdcAddr = process.env.BASE_SEPOLIA_USDC_ADDRESS;
+      if (!channelAddr) throw new Error('BILATERAL_CHANNEL_CONTRACT_ADDRESS is not set');
+
+      const usdc = new ethers.Contract(usdcAddr, ERC20_ABI, this.wallet);
+      const channelContract = new ethers.Contract(channelAddr, CHANNEL_ABI, this.wallet);
+
+      const t0 = performance.now();
+      let approveGas = 0n;
+
+      if (!this._approvedMax) {
+        const approveTx = await usdc.approve(channelAddr, ethers.MaxUint256);
+        const approveReceipt = await approveTx.wait();
+        approveGas = approveReceipt.gasUsed;
+        this._approvedMax = true;
+      }
+
+      const openTx = await channelContract.openChannel(payee, depositUnits, durationSec);
+      const openReceipt = await openTx.wait();
+      const openLatencyMs = performance.now() - t0;
+
+      const parsed = openReceipt.logs
+        .map((l) => {
+          try {
+            return channelContract.interface.parseLog(l);
+          } catch {
+            return null;
+          }
+        })
+        .find((e) => e && e.name === 'ChannelOpened');
+
+      if (!parsed) throw new Error('ChannelOpened event not found in receipt');
+
+      const channelId = parsed.args.channelId;
+      const state = {
         channelId,
-        payer: this.wallet.address,
-        depositAtomic: depositAtomic.toString()
-      })
+        payee,
+        deposit: depositUnits,
+        cumulativeAmount: 0n,
+        nonce: 0n,
+        openTxHash: openReceipt.hash,
+        openGasUsed: approveGas + openReceipt.gasUsed,
+        openLatencyMs
+      };
+      this.openChannels.set(payee, state);
+      return state;
     });
-
-    const state = { channelId, cumulative: 0n, nonce: 0n, deposit: depositAtomic };
-    this.openChannels.set(mcpCode, state);
-
-    const gasUsed = receipt.gasUsed ?? 0n;
-    const gasPrice = receipt.gasPrice ?? receipt.effectiveGasPrice ?? 0n;
-    const gasUsd =
-      Number(ethers.formatEther(gasUsed * gasPrice)) * Number(process.env.ETH_USD_PRICE || 3200);
-
-    return { channelId, coldStartLockMs: performance.now() - t0, gasUsd, txHash: receipt.hash };
   }
 
-  async callMcp(url, mcpCode, priceUsd, toolName, args) {
-    const t0 = performance.now();
-    let coldStartMs = 0;
-    let state = this.openChannels.get(mcpCode);
-	
-    if (!state) {
-      const opened = await this.openChannelOnChain(mcpCode, 1.0);
-      coldStartMs = opened.coldStartLockMs;
-      state = this.openChannels.get(mcpCode);
-    }
+  async signChannelPayment(payeeAddress, incrementUnits = 5_000n) {
+    const state = await this.openChannelOnChain(payeeAddress);
+    const channelAddr = process.env.BILATERAL_CHANNEL_CONTRACT_ADDRESS;
+    const payerAddress = await this.wallet.getAddress();
 
-    const tSign0 = performance.now();
-    const nextCumulative = state.cumulative + usdToUsdcAtomic(priceUsd);
-    const nextNonce = state.nonce + 1n;
-    const signature = await this.wallet.signTypedData(channelDomain(), CHANNEL_VOUCHER_TYPES, {
+    state.cumulativeAmount += BigInt(incrementUnits);
+    state.nonce += 1n;
+
+    const domain = {
+      name: 'MeriticBilateralChannel',
+      version: '1',
+      chainId: CHAIN_ID,
+      verifyingContract: channelAddr
+    };
+    const types = {
+      ChannelState: [
+        { name: 'channelId', type: 'bytes32' },
+        { name: 'payer', type: 'address' },
+        { name: 'payee', type: 'address' },
+        { name: 'cumulativeAmount', type: 'uint256' },
+        { name: 'nonce', type: 'uint256' }
+      ]
+    };
+    const value = {
       channelId: state.channelId,
-      cumulativeAmount: nextCumulative,
-      nonce: nextNonce
+      payer: payerAddress,
+      payee: state.payee,
+      cumulativeAmount: state.cumulativeAmount,
+      nonce: state.nonce
+    };
+
+    const signature = await this.wallet.signTypedData(domain, types, value);
+    return {
+      channelId: state.channelId,
+      payer: payerAddress,
+      payee: state.payee,
+      cumulativeAmount: state.cumulativeAmount.toString(),
+      nonce: state.nonce.toString(),
+      signature,
+      openTxHash: state.openTxHash,
+      openGasUsed: state.openGasUsed.toString(),
+      openLatencyMs: state.openLatencyMs
+    };
+  }
+
+  async payAndCall({ mcpSymbol, payeeAddress, toolName, args, priceUnits = 5_000n }) {
+    const voucher = await this.signChannelPayment(payeeAddress, priceUnits);
+    const url = `${this.fleetBaseUrl}/mcp/${mcpSymbol}`;
+    const body = JSON.stringify({
+      jsonrpc: '2.0',
+      id: Date.now(),
+      method: 'tools/call',
+      params: { name: toolName, arguments: args }
     });
-    const signMs = performance.now() - tSign0;
 
-    const encoded = Buffer.from(
-      JSON.stringify({
-        channelId: state.channelId,
-        cumulativeAmount: nextCumulative.toString(),
-        nonce: nextNonce.toString(),
-        signature
-      })
-    ).toString('base64');
-
+    const t0 = performance.now();
     const res = await request(url, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        'x-channel-voucher': encoded
+        'x-payment-rail': 'channel',
+        'x-channel-state': Buffer.from(JSON.stringify(voucher)).toString('base64')
       },
-      body: JSON.stringify({ tool: toolName, arguments: args })
+      body
     });
-    const data = await res.body.json();
-    if (res.statusCode === 200) {
-      state.cumulative = nextCumulative;
-      state.nonce = nextNonce;
-    }
+    const text = await res.body.text();
+    const rttMs = performance.now() - t0;
 
     return {
       status: res.statusCode,
-      data,
-      hopTiming: {
-        totalMs: performance.now() - t0,
-        coldStartMs,
-        challengeMs: 0,
-        signMs,
-        serverVerifyMs: data?._bench?.verifyMs || 0,
-        serverSettleMs: 0,
-        gasUsd: 0,
-        txHash: null
+      rttMs,
+      body: JSON.parse(text),
+      settlementMeta: {
+        channelId: voucher.channelId,
+        nonce: voucher.nonce,
+        cumulativeAmount: voucher.cumulativeAmount,
+        openTxHash: voucher.openTxHash,
+        openGasUsed: voucher.openGasUsed,
+        openLatencyMs: voucher.openLatencyMs
       }
     };
+  }
+
+  async closeChannelOnChain(payeeAddress) {
+    const payee = ethers.getAddress(payeeAddress);
+    const state = this.openChannels.get(payee);
+    if (!state || state.nonce === 0n) return null;
+
+    return this._enqueueTx(async () => {
+      const voucher = await this.signChannelPayment(payee, 0n);
+      const channelAddr = process.env.BILATERAL_CHANNEL_CONTRACT_ADDRESS;
+      const channelContract = new ethers.Contract(channelAddr, CHANNEL_ABI, this.wallet);
+
+      const t0 = performance.now();
+      const closeTx = await channelContract.closeWithState(
+        state.channelId,
+        BigInt(voucher.cumulativeAmount),
+        BigInt(voucher.nonce),
+        voucher.signature
+      );
+      const closeReceipt = await closeTx.wait();
+      const closeLatencyMs = performance.now() - t0;
+      this.openChannels.delete(payee);
+
+      return {
+        closeTxHash: closeReceipt.hash,
+        closeGasUsed: closeReceipt.gasUsed.toString(),
+        closeLatencyMs
+      };
+    });
   }
 }
