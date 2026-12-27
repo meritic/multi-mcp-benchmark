@@ -578,7 +578,7 @@ export class BilateralChannelClient {
         nonce: nextNonce.toString(),
         signature
       })
-    ).toString('base64');
+    ).toString('base64'); 
 
     const res = await request(url, {
       method: 'POST',
