@@ -41,8 +41,7 @@ function getVendorPayout(symbol) {
  */
 async function meriticEdgeClear(splits, totalUsd, delegationToken = null) {
   const t0 = performance.now();
-  const res = await request(
-    `${MERITIC_EDGE_URL}/api/v1/services/${encodeURIComponent(MERITIC_SERVICE_ID)}/credits/consume`,
+  const res = await request(`${MERITIC_EDGE_URL}/api/v1/services/${encodeURIComponent(MERITIC_SERVICE_ID)}/credits/consume`,
     {
       method: 'POST',
       headers: {
@@ -149,10 +148,7 @@ async function invokeSingleHop(rail, code, toolName, args, ctx, meriticProof = n
 // TOPOLOGY 1: PARALLEL FAN-OUT (parallel-3 or parallel-5)
 // ============================================================================
 export async function runParallelFanOut(rail, ctx, fanOutCount = 3) {
-  const codes =
-    fanOutCount === 5
-      ? ['FURN', 'PRCL', 'SPAT', 'MTGR', 'RYLD']
-      : ['FURN', 'PRCL', 'SPAT'];
+  const codes = fanOutCount === 5 ? ['FURN', 'PRCL', 'SPAT', 'MTGR', 'RYLD']  : ['FURN', 'PRCL', 'SPAT'];
   const t0 = performance.now();
   const hops = [];
   let edgePreClearMs = 0;
@@ -326,6 +322,7 @@ export async function runHardCapTest(rail, ctx) {
   let haltStep = null;
 
   let sessionToken = null;
+  
   if (rail === 'meritic') {
     const sess = await meriticOpenSession(budgetUsd, maxSteps, ['OPTV', 'SECF']);
     sessionToken = sess.data?.delegationToken;
@@ -385,37 +382,49 @@ export async function runHardCapTest(rail, ctx) {
 // TOPOLOGY 4: DELEGATED SUB-AGENT HANDOFF (Primary -> UNDW -> MTGR + RYLD)
 // ============================================================================
 export async function runDelegatedA2A(rail, ctx) {
-  const t0 = performance.now();
-  let edgePreClearMs = 0;
-  let proofToken = null;
-
-  if (rail === 'meritic') {
-    const splits = [
-      { providerId: 'UNDW', recipient: getVendorPayout('UNDW'), amountUsd: 0.005, role: 'sub_agent' },
-      { providerId: 'MTGR', recipient: getVendorPayout('MTGR'), amountUsd: 0.005, role: 'data_provider' },
-      { providerId: 'RYLD', recipient: getVendorPayout('RYLD'), amountUsd: 0.005, role: 'data_provider' }
-    ];
-    const cleared = await meriticEdgeClear(splits, 0.015);
-    edgePreClearMs = cleared.edgeCallMs;
-    if (cleared.status !== 200) {
-      return { ok: false, topology: 'a2a', rail, error: cleared.data, totalMs: performance.now() - t0 };
-    }
-    proofToken = cleared.data.clearingProofs?.find((p) => p.providerId === 'UNDW')?.proofToken;
-  }
-
-  const out = await invokeSingleHop(rail, 'UNDW', 'underwrite_deal', { propertyId: 'P-902' }, ctx, proofToken);
-  const subHops = out.data?._bench?.subHops || [];
-  const totalGasUsd =
-    Number(out.hopTiming?.gasUsd || 0) +
-    subHops.reduce((s, h) => s + Number(h.gasUsd || 0), 0);
-
-  return {
-    ok: out.status === 200,
-    topology: 'a2a',
-    rail,
-    totalMs: performance.now() - t0,
-    edgePreClearMs,
-    totalGasUsd,
-    hops: [{ code: 'UNDW', status: out.status, ...out.hopTiming }, ...subHops]
-  };
+	const t0 = performance.now();
+	let edgePreClearMs = 0;
+	let proofToken = null;
+	const subProofs = {};
+	
+	if (rail === 'meritic') {
+	  const splits = [
+	    { providerId: 'UNDW', recipient: getVendorPayout('UNDW'), amountUsd: 0.005, role: 'sub_agent' },
+	    { providerId: 'MTGR', recipient: getVendorPayout('MTGR'), amountUsd: 0.005, role: 'data_provider' },
+	    { providerId: 'RYLD', recipient: getVendorPayout('RYLD'), amountUsd: 0.005, role: 'data_provider' }
+	  ];
+	  const cleared = await meriticEdgeClear(splits, 0.015);
+	  edgePreClearMs = cleared.edgeCallMs;
+	  if (cleared.status !== 200) {
+	    return { ok: false, topology: 'a2a', rail, error: cleared.data, totalMs: performance.now() - t0 };
+	  }
+	  for (const p of cleared.data.clearingProofs || []) {
+	    if (p.providerId === 'UNDW') proofToken = p.proofToken;
+	    else subProofs[p.providerId] = p.proofToken;
+	  }
+	}
+	
+	const out = await invokeSingleHop(
+	  rail,
+	  'UNDW',
+	  'underwrite_deal',
+	  { propertyId: 'P-902' },
+	  ctx,
+	  proofToken,
+	  subProofs
+	);
+	
+	
+	const subHops = out.data?._bench?.subHops || [];
+	const totalGasUsd = Number(out.hopTiming?.gasUsd || 0) + subHops.reduce((s, h) => s + Number(h.gasUsd || 0), 0);
+	
+	return {
+		ok: out.status === 200,
+		topology: 'a2a',
+		rail,
+		totalMs: performance.now() - t0,
+		edgePreClearMs,
+		totalGasUsd,
+		hops: [{ code: 'UNDW', status: out.status, ...out.hopTiming }, ...subHops]
+	};
 }

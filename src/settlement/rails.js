@@ -110,14 +110,15 @@ export async function verifyApiKeyServer(req) {
   const t0 = performance.now();
   const key = String(req.headers['x-api-key'] || '');
   const expected = String(process.env.BENCH_API_KEY || '');
-  const ok =
-    key.length > 0 &&
+  
+  const ok = key.length > 0 &&
     key.length === expected.length &&
     crypto.timingSafeEqual(Buffer.from(key), Buffer.from(expected));
 
   if (!ok) {
     return { ok: false, status: 401, body: { error: 'Invalid X-API-Key' } };
   }
+  
   return {
     ok: true,
     telemetry: { verifyMs: performance.now() - t0, settleMs: 0, gasUsed: '0', gasUsd: 0 }
@@ -463,6 +464,7 @@ export async function callMcpWithX402(url, toolName, args, signerWallet) {
  * Rail 4 Client: Opens on-chain USDC lock (cold start) & streams signed EIP-712 vouchers (warm)
  */
 export class BilateralChannelClient {
+	
   constructor(signerWallet, fleetBaseUrl) {
     this.wallet = signerWallet.connect(getProvider());
     this.fleetBaseUrl = fleetBaseUrl.replace(/\/+$/, '');
@@ -474,11 +476,7 @@ export class BilateralChannelClient {
     const depositAtomic = usdToUsdcAtomic(depositUsd);
 	const vendorAddress = getVendorPayout(mcpCode);
     const usdc = new ethers.Contract(process.env.USDC_ADDRESS, USDC_ABI, this.wallet);
-    const channelContract = new ethers.Contract(
-      process.env.BILATERAL_CHANNEL_ADDRESS,
-      CHANNEL_ABI,
-      this.wallet
-    );
+    const channelContract = new ethers.Contract(process.env.BILATERAL_CHANNEL_ADDRESS, CHANNEL_ABI, this.wallet);
 
     const approveTx = await usdc.approve(process.env.BILATERAL_CHANNEL_ADDRESS, depositAtomic);
     await approveTx.wait(1);
@@ -488,6 +486,7 @@ export class BilateralChannelClient {
 
     const iface = new ethers.Interface(CHANNEL_ABI);
     let channelId = null;
+	
     for (const log of receipt.logs) {
       try {
         const parsed = iface.parseLog(log);
@@ -524,6 +523,7 @@ export class BilateralChannelClient {
     const t0 = performance.now();
     let coldStartMs = 0;
     let state = this.openChannels.get(mcpCode);
+	
     if (!state) {
       const opened = await this.openChannelOnChain(mcpCode, 1.0);
       coldStartMs = opened.coldStartLockMs;

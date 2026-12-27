@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+*.secret.json
 
 # Node.js dependencies & caches
 node_modules/

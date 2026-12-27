@@ -132,6 +132,7 @@ app.post('/:rail/mcp/:code', async (req, res) => {
   if (!mcpMeta) return res.status(404).json({ error: `Unknown MCP "${code}"` });
 
   let gate;
+  
   try {
     if (rail === 'apikey') gate = await verifyApiKeyServer(req);
     else if (rail === 'x402-fin') gate = await verifyX402DirectServer(req, mcpMeta);
@@ -151,7 +152,39 @@ app.post('/:rail/mcp/:code', async (req, res) => {
     const childCodes = ['MTGR', 'RYLD'];
     const childResults = await Promise.all(
       childCodes.map(async (c) => {
+		
         const childUrl = `${localFleetUrl}/${rail}/mcp/${c}`;
+		
+		if (rail === 'meritic') {
+		  const subProofs = req.body?.subProofs || {};
+		  const childProof = subProofs[c];
+		  if (childProof) {
+		    const tSub0 = performance.now();
+		    const subRes = await fetch(childUrl, {
+		      method: 'POST',
+		      headers: {
+		        'content-type': 'application/json',
+		        'x-meritic-proof': childProof
+		      },
+		      body: JSON.stringify({
+		        tool: 'lookup',
+		        arguments: req.body?.arguments || {}
+		      })
+		    });
+		    const subData = await subRes.json();
+		    subHops.push({
+		      code: c,
+		      totalMs: performance.now() - tSub0,
+		      challengeMs: 0,
+		      signMs: 0,
+		      serverVerifyMs: subData?._bench?.verifyMs || 0,
+		      serverSettleMs: 0,
+		      gasUsd: 0,
+		      txHash: null
+		    });
+		    return subData.result;
+		  }
+		}
         if (rail === 'apikey') {
           const out = await callMcpWithApiKey(childUrl, 'lookup', req.body?.arguments || {});
           subHops.push({ code: c, ...out.hopTiming });

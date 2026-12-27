@@ -25,14 +25,8 @@ function parseCliArgs() {
     coldRuns: Number(get('--cold-runs', 20)),
     spacingMs: Number(get('--spacing', 500)),
     window: get('--window', 'us_open'),
-    rails: get('--rails', 'apikey,x402-fin,x402-opt,channel,meritic')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean),
-    topologies: get('--topologies', 'parallel-3,serial-3,loop-10,a2a')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
+    rails: get('--rails', 'apikey,x402-fin,x402-opt,channel,meritic').split(',').map((s) => s.trim()).filter(Boolean),
+    topologies: get('--topologies', 'parallel-3,serial-3,loop-10,a2a').split(',').map((s) => s.trim()).filter(Boolean)
   };
 }
 
@@ -44,6 +38,8 @@ async function executeTopology(topology, rail, ctx) {
   if (topology === 'a2a') return await runDelegatedA2A(rail, ctx);
   throw new Error(`Unknown topology: ${topology}`);
 }
+
+
 
 async function main() {
   const cfg = parseCliArgs();
@@ -77,6 +73,7 @@ async function main() {
 
   // 1. Round-Robin Interleaved Topology Benchmark
   const totalRounds = cfg.warmup + cfg.runs;
+  
   for (const topology of cfg.topologies) {
     console.log(`\n--- Topology: ${topology} (${cfg.warmup} warmup + ${cfg.runs} measured rounds) ---`);
     for (let round = 0; round < totalRounds; round++) {
@@ -128,9 +125,7 @@ async function main() {
     try {
       const capRes = await runHardCapTest(rail, ctx);
       appendRecord({ isWarmup: false, ...capRes });
-      console.log(
-        `[cap-test] ${rail.padEnd(8)} | haltStep=${capRes.haltStep ?? 'NONE'} | spent=$${capRes.totalSpentUsd} | overage=$${capRes.overageUsd}`
-      );
+      console.log(`[cap-test] ${rail.padEnd(8)} | haltStep=${capRes.haltStep ?? 'NONE'} | spent=$${capRes.totalSpentUsd} | overage=$${capRes.overageUsd}`);
     } catch (err) {
       appendRecord({ topology: 'cap-test', rail, isWarmup: false, ok: false, error: err.message });
     }
