@@ -64,7 +64,7 @@ async function main() {
     console.log('[Setup] Pre-opening warm Bilateral Channels for measured warm runs...');
     for (const code of ['FURN', 'PRCL', 'SPAT', 'ADDR', 'ZONE', 'LIEN', 'OPTV', 'SECF', 'UNDW']) {
       try {
-        await ctx.channelClient.openChannelOnChain(code, 2.0);
+        await ctx.channelClient.openChannelOnChain(code, 0.25);
       } catch (err) {
         console.warn(`[Setup] Channel pre-open warning for ${code}: ${err.message}`);
       }
