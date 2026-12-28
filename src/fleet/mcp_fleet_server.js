@@ -14,13 +14,15 @@ import {
   BilateralChannelClient
 } from '../settlement/rails.js';
 
+import { getVendorPayout } from '../orchestrator/topologies.js'
+
 const app = express();
 app.use(express.json({ limit: '1mb' }));
 
 const MOCK_DB_MS = Number(process.env.MOCK_DB_LATENCY_MS || 15);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-
+/*
 export function getVendorPayout(symbol) {
   const sym = String(symbol || '').trim().toUpperCase();
   if (process.env[`VENDOR_${sym}_PAYOUT_ADDRESS`]) {
@@ -35,7 +37,7 @@ export function getVendorPayout(symbol) {
   }
   return undefined;
 }
-
+*/
 // All 10 Data MCPs + 1 A2A Sub-Agent mapped directly to the 4 benchmark topologies
 export const MCP_CATALOG = {
   // Topology 1: Parallel Fan-Out (Real Estate Staging)

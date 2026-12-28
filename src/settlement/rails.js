@@ -2,6 +2,7 @@
 import crypto from 'crypto';
 import { ethers } from 'ethers';
 import { request } from 'undici';
+import { getVendorPayout } from '../orchestrator/topologies.js'
 
 const USDC_ABI = [
   'function approve(address spender, uint256 value) external returns (bool)',
@@ -37,12 +38,12 @@ const CHANNEL_VOUCHER_TYPES = {
 };
 
 
-
+/*
 export function getVendorPayout(symbol) {
   const sym = String(symbol || '').trim().toUpperCase();
   return process.env[`VENDOR_${sym}_PAYOUT_ADDRESS`];
 }
-
+*/
 
 
 let _provider = null;
