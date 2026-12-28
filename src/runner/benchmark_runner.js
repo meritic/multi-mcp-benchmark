@@ -78,7 +78,11 @@ async function main() {
     console.log(`\n--- Topology: ${topology} (${cfg.warmup} warmup + ${cfg.runs} measured rounds) ---`);
     for (let round = 0; round < totalRounds; round++) {
       const isWarmup = round < cfg.warmup;
-      for (const rail of cfg.rails) {
+	  
+	  // Rotate rail execution order each round (Latin-square style) to eliminate sequence bias
+	  const offset = round % cfg.rails.length;
+	  const orderedRails = [...cfg.rails.slice(offset), ...cfg.rails.slice(0, offset)];
+	  for (const rail of orderedRails) {
         try {
           const result = await executeTopology(topology, rail, ctx);
           appendRecord({ round, isWarmup, ...result });

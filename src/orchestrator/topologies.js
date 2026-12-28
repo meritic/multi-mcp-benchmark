@@ -16,7 +16,7 @@ const MERITIC_SERVICE_ID = process.env.MERITIC_SERVICE_ID || 'MRTC';
 const MERITIC_API_KEY = process.env.MERITIC_API_KEY || '';
 const MERITIC_BUYER_EMAIL = process.env.MERITIC_BUYER_EMAIL || 'bench@brokerage.com';
 
-const PRICES = {
+export const PRICES = {
   FURN: 0.005,
   PRCL: 0.005,
   SPAT: 0.005,
@@ -30,10 +30,20 @@ const PRICES = {
   UNDW: 0.015
 };
 
-
-function getVendorPayout(symbol) {
+export function getVendorPayout(symbol) {
   const sym = String(symbol || '').trim().toUpperCase();
-  return process.env[`VENDOR_${sym}_PAYOUT_ADDRESS`];
+  if (process.env[`VENDOR_${sym}_PAYOUT_ADDRESS`]) {
+    return process.env[`VENDOR_${sym}_PAYOUT_ADDRESS`];
+  }
+  if (sym === 'CAP_TEST') {
+    return process.env.VENDOR_OPTV_PAYOUT_ADDRESS;
+  }
+  if (sym.startsWith('COLD_')) {
+    const codes = Object.keys(PRICES);
+    const idx = Number(sym.split('_')[1] || 0) % codes.length;
+    return process.env[`VENDOR_${codes[idx]}_PAYOUT_ADDRESS`];
+  }
+  return undefined;
 }
 
 /**
