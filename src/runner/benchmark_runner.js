@@ -64,7 +64,7 @@ async function main() {
     console.log('[Setup] Pre-opening warm Bilateral Channels for measured warm runs...');
     for (const code of ['FURN', 'PRCL', 'SPAT', 'ADDR', 'ZONE', 'LIEN', 'OPTV', 'SECF', 'UNDW']) {
       try {
-        await ctx.channelClient.openChannelOnChain(code, 0.25);
+        await ctx.channelClient.openChannelOnChain(code, 1.5);
       } catch (err) {
         console.warn(`[Setup] Channel pre-open warning for ${code}: ${err.message}`);
       }
@@ -105,7 +105,7 @@ async function main() {
     console.log(`\n--- Cold-Start Discovery Benchmark (n=${cfg.coldRuns} fresh channel opens) ---`);
     for (let i = 0; i < cfg.coldRuns; i++) {
       try {
-        const opened = await ctx.channelClient.openChannelOnChain(`COLD_${i}`, 0.5);
+        const opened = await ctx.channelClient.openChannelOnChain(`COLD_${i}`, 0.25);
         appendRecord({
           topology: 'cold-start',
           rail: 'channel',
